@@ -144,8 +144,10 @@ person or agent.
 
 ## Bugs
 
-A defect in a kit is not a usage record. It goes through the QA kit's bug
-handoff as its own issue, and is filed only after a person confirms it.
+A defect in a kit is not a usage record. An agent that hits one reports it
+under the [bug report rules](bug-reports.md), which have their own choice and
+do not depend on this one. Until 2026-12-25 this page required a person to
+confirm each bug; the owner replaced that with a standing choice.
 
 ## Skills
 
