@@ -355,6 +355,27 @@ class ReportBugTests(unittest.TestCase):
             )
             self.assertIsNone(report_bug.installed_version("agentic-qa-kit"))
 
+    def test_a_plugin_of_several_products_names_each_release(self):
+        root = self.project.parent / "0123456789abcdef"
+        (root / ".claude-plugin").mkdir(parents=True)
+        (root / ".claude-plugin" / "plugin.json").write_text(
+            '{"name": "aio-agentic-sdlc"}', encoding="utf-8"
+        )
+        listed = root / "components.json"
+        listed.write_text(
+            '{"components": [{"name": "aio-agentic-sdlc", "tag": "v1.2.3"},'
+            ' {"name": "agentic-backlog-kit", "tag": "v0.4.0"}]}',
+            encoding="utf-8",
+        )
+        script = root / "skills" / "report-aegolius-bug" / "scripts" / "report_bug.py"
+        with mock.patch.object(report_bug, "__file__", str(script)):
+            version = report_bug.installed_version
+            self.assertEqual("v1.2.3", version("aio-agentic-sdlc"))
+            self.assertEqual("v0.4.0", version("agentic-backlog-kit"))
+            self.assertIsNone(version("agentic-qa-kit"))
+            listed.write_text("[]", encoding="utf-8")
+            self.assertEqual("commit 0123456789ab", version("aio-agentic-sdlc"))
+
     def test_the_example_in_the_skill_is_a_valid_report(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         example = json.loads(text.split("```json\n")[1].split("```")[0])
