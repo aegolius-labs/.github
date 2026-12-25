@@ -115,7 +115,9 @@ so choose the type deliberately:
 
 Most work here is done with coding agents, under the same rules as people.
 External writes (GitHub sync, releases, repository settings) follow the
-products' plan, confirm and apply contracts, and a human confirms them. Some
+products' plan, confirm and apply contracts, and a human confirms them. The one
+standing permission is for reports of defects in the products themselves, once
+a person has turned it on; see [docs/bug-reports.md](docs/bug-reports.md). Some
 operations do not work from hosted agent sandboxes; see
 [docs/agent-environments.md](docs/agent-environments.md) before treating such a
 failure as a bug.

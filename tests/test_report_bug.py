@@ -1,0 +1,365 @@
+"""The shared bug-report skill posts only what the person allowed, once."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+SKILL = Path(__file__).resolve().parents[1] / "shared" / "report-aegolius-bug"
+SCRIPT = SKILL / "scripts" / "report_bug.py"
+spec = importlib.util.spec_from_file_location("report_bug", SCRIPT)
+report_bug = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(report_bug)
+
+
+def sample(**changes):
+    report = {
+        "product": "agentic-backlog-kit",
+        "product_version": "v0.25.1",
+        "component": "sync-plan",
+        "error_class": "KeyError",
+        "summary": "sync-plan crashes when an item has no parent",
+        "did": "Planned a sync for a manifest with one Epic.",
+        "steps": ["Create a manifest with one Epic.", "Run sync-plan."],
+        "expected": "A plan with one issue to create.",
+        "actual": "KeyError: 'parent' and no plan.",
+        "impact": "workaround",
+        "reproduced": True,
+        "security": False,
+    }
+    report.update(changes)
+    return report
+
+
+class FakeGitHub:
+    def __init__(self, issues=(), post_error=False, arrives=True):
+        self.issues = list(issues)
+        self.posts = []
+        self.post_error = post_error
+        self.arrives = arrives
+
+    def __call__(self, method, path, payload=None):
+        if method == "GET":
+            return self.issues
+        self.posts.append((path, payload))
+        issue = {
+            "number": 100 + len(self.posts),
+            "state": "open",
+            "html_url": f"https://github.com/{path[6:]}/{100 + len(self.posts)}",
+            **payload,
+        }
+        if self.arrives:
+            self.issues.append(issue)
+        if self.post_error:
+            raise report_bug.TransportError("connection lost")
+        return issue
+
+
+def existing(number, title, body="", state="open"):
+    return {
+        "number": number,
+        "title": title,
+        "body": body,
+        "state": state,
+        "html_url": f"https://github.com/aegolius-labs/agentic-backlog-kit/issues/{number}",
+    }
+
+
+class ReportBugTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name) / "state"
+        self.project = Path(folder.name) / "walnut-shop"
+        self.project.mkdir()
+        environment = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("CLAUDECODE", report_bug.HOST_VARIABLE)
+        }
+        environment[report_bug.HOME_VARIABLE] = str(self.home)
+        environment.pop(report_bug.MODE_VARIABLE, None)
+        patcher = mock.patch.dict(os.environ, environment, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def choose(self, mode):
+        with redirect_stdout(io.StringIO()):
+            code = report_bug.main(["choose", mode, "--authorized-by", "yes, do that"])
+        self.assertEqual(0, code)
+
+    def file(self, report=None, fake=None, confirmed=False, not_duplicate_of=()):
+        fake = fake or FakeGitHub()
+        with mock.patch.object(report_bug, "github", fake):
+            result = report_bug.file_report(
+                report or sample(),
+                self.project,
+                confirmed=confirmed,
+                not_duplicate_of=set(not_duplicate_of),
+            )
+        return result, fake
+
+    # The person's choice
+
+    def test_nothing_is_posted_before_the_person_chose(self):
+        result, fake = self.file()
+        self.assertEqual("needs_confirmation", result["result"])
+        self.assertEqual("unset", result["mode"])
+        self.assertEqual([], fake.posts)
+
+    def test_ask_posts_only_a_confirmed_report(self):
+        self.choose("ask")
+        result, fake = self.file()
+        self.assertEqual("needs_confirmation", result["result"])
+        self.assertEqual([], fake.posts)
+        shown = result["title"], result["body"]
+        result, fake = self.file(confirmed=True)
+        self.assertEqual("filed", result["result"])
+        self.assertEqual(shown, (fake.posts[0][1]["title"], fake.posts[0][1]["body"]))
+
+    def test_auto_posts_and_says_nobody_may_have_read_it(self):
+        self.choose("auto")
+        result, fake = self.file()
+        self.assertEqual("filed", result["result"])
+        path, payload = fake.posts[0]
+        self.assertEqual("repos/aegolius-labs/agentic-backlog-kit/issues", path)
+        self.assertIn("may not have read this one", payload["body"])
+
+    def test_off_wins_over_a_confirmation(self):
+        self.choose("off")
+        result, fake = self.file(confirmed=True)
+        self.assertEqual("off", result["result"])
+        self.assertEqual([], fake.posts)
+
+    def test_environment_overrides_the_saved_choice(self):
+        self.choose("auto")
+        with mock.patch.dict(os.environ, {report_bug.MODE_VARIABLE: "off"}):
+            self.assertEqual("off", self.file()[0]["result"])
+        with mock.patch.dict(os.environ, {report_bug.MODE_VARIABLE: "yes"}):
+            with self.assertRaises(report_bug.ReportError):
+                self.file()
+
+    def test_damaged_settings_post_nothing(self):
+        self.home.mkdir()
+        for text in (
+            "{",
+            '{"schema": "aegolius-bug-reports/v1", "mode": "always"}',
+            '{"schema": "aegolius-bug-reports/v1", "mode": "auto", "filed": [{}]}',
+        ):
+            report_bug.settings_path().write_text(text, encoding="utf-8")
+            with self.assertRaises(report_bug.ReportError):
+                self.file()
+
+    # Privacy
+
+    def test_private_details_are_refused(self):
+        self.choose("auto")
+        leaks = (
+            r"Failed in C:\work\thing.py",
+            "Failed in /home/someone/thing.py",
+            "Failed in ~/thing.py",
+            "See https://internal.corp.net/x",
+            "Cloned git@github.com:someone/else.git",
+            "Mail someone@corp.net",
+            "Used gh" + "p_" + "a1" * 18,
+            "Sent password" + "=hunter2x",
+            "Digest " + "ab12" * 16,
+            "Host 10.1.2.3 refused",
+            "Ran it in walnut-shop",
+            "Ran it in Walnut Shop",
+        )
+        for text in leaks:
+            for field in ("actual", "summary", "steps"):
+                with self.subTest(text=text, field=field):
+                    value = [text] if field == "steps" else text
+                    fake = FakeGitHub()
+                    with self.assertRaises(report_bug.ReportError) as caught:
+                        self.file(sample(**{field: value}), fake)
+                    self.assertEqual([], fake.posts)
+                    self.assertNotIn(text, str(caught.exception))
+
+    def test_ordinary_error_text_is_accepted(self):
+        for text in (
+            "ManifestError: item 'EPIC-1' is unknown (exit code 2)",
+            "Unexpected token: } at line 3, and/or/not in src/app/main.py",
+            "See https://github.com/aegolius-labs/agentic-backlog-kit/blob/main/README.md",
+            "someone@example.com at 127.0.0.1",
+            "Failed in src/agentic_backlog_kit/some/quite/long/module_name_here.py",
+        ):
+            with self.subTest(text=text):
+                report_bug.validate(sample(actual=text), self.project)
+
+    def test_repository_owner_and_person_names_are_refused(self):
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.project), *args], check=True)
+
+        git("init", "-q")
+        git("config", "user.name", "Robin Quill")
+        git("remote", "add", "origin", "git@github.com:quillworks/nutcracker.git")
+        for text in ("quillworks", "Nutcracker", "robin quill"):
+            with self.subTest(text=text), self.assertRaises(report_bug.ReportError):
+                report_bug.validate(sample(actual=f"for {text} only"), self.project)
+
+    def test_the_products_themselves_may_be_named(self):
+        project = self.project.parent / "agentic-backlog-kit"
+        project.mkdir()
+        report_bug.validate(sample(actual="agentic-backlog-kit failed"), project)
+
+    def test_text_cannot_notify_people_or_hide_content(self):
+        report = report_bug.validate(
+            sample(actual="ping @octocat <!-- hidden -->"), self.project
+        )
+        _, body = report_bug.render(report, "auto")
+        self.assertNotIn("@octocat", body)
+        self.assertEqual(1, body.count("<!--"))
+
+    def test_a_vulnerability_is_never_posted(self):
+        self.choose("auto")
+        result, fake = self.file(sample(security=True, actual="secret detail"))
+        self.assertEqual("security", result["result"])
+        self.assertTrue(result["url"].endswith("/security/advisories/new"))
+        self.assertEqual([], fake.posts)
+        self.assertNotIn("secret detail", json.dumps(result))
+
+    # Report shape
+
+    def test_incomplete_reports_are_refused(self):
+        for changes in (
+            {"product": "their-app"},
+            {"steps": []},
+            {"steps": ["x"] * 11},
+            {"summary": "x" * 101},
+            {"summary": "two\nlines"},
+            {"actual": " "},
+            {"reproduced": "yes"},
+            {"impact": "huge"},
+            {"host": "emacs"},
+            {"product_version": None},
+            {"logs": "everything"},
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaises(report_bug.ReportError):
+                    report_bug.validate(sample(**changes), self.project)
+
+    # Duplicates and limits
+
+    def test_the_same_report_is_not_filed_twice(self):
+        self.choose("auto")
+        _, fake = self.file()
+        result, _ = self.file(sample(actual="Other words, same defect."), fake)
+        self.assertEqual("duplicate", result["result"])
+        self.assertEqual(1, len(fake.posts))
+
+    def test_lookalikes_must_be_read_first(self):
+        self.choose("auto")
+        fake = FakeGitHub(
+            [
+                existing(7, "sync-plan crashes when item has no parent set"),
+                existing(8, "Gantt chart omits the last sprint"),
+            ]
+        )
+        result, _ = self.file(fake=fake)
+        self.assertEqual("possible_duplicates", result["result"])
+        self.assertEqual([7], [issue["number"] for issue in result["issues"]])
+        self.assertEqual([], fake.posts)
+        result, _ = self.file(fake=fake, not_duplicate_of=[7])
+        self.assertEqual("filed", result["result"])
+
+    def test_a_closed_report_that_returns_is_filed_and_linked(self):
+        self.choose("auto")
+        fake = FakeGitHub(
+            [existing(5, "old", report_bug.marker(sample()), state="closed")]
+        )
+        result, _ = self.file(fake=fake)
+        self.assertEqual("filed", result["result"])
+        self.assertIn("closed before as #5", fake.posts[0][1]["body"])
+
+    def test_automatic_reports_stop_at_the_daily_limit(self):
+        self.choose("auto")
+        now = datetime.now(timezone.utc)
+
+        def fill(age):
+            settings = report_bug.load_settings()
+            at = (now - age).strftime(report_bug.TIMESTAMP)
+            settings["filed"] = [{"at": at, "url": "x"}] * report_bug.DAILY_LIMIT
+            report_bug.save_settings(settings)
+
+        fill(timedelta(hours=1))
+        result, fake = self.file()
+        self.assertEqual("draft", result["result"])
+        self.assertEqual([], fake.posts)
+        fill(timedelta(days=2))
+        self.assertEqual("filed", self.file()[0]["result"])
+        self.assertEqual(1, len(report_bug.load_settings()["filed"]))
+
+    # Transport
+
+    def test_an_unreachable_github_leaves_a_draft(self):
+        self.choose("auto")
+        with (
+            mock.patch.object(report_bug.shutil, "which", return_value=None),
+            mock.patch.dict(os.environ),
+        ):
+            os.environ.pop("GH_TOKEN", None)
+            os.environ.pop("GITHUB_TOKEN", None)
+            result = report_bug.file_report(
+                sample(), self.project, confirmed=False, not_duplicate_of=set()
+            )
+        self.assertEqual("draft", result["result"])
+        self.assertIn("KeyError", Path(result["draft"]).read_text(encoding="utf-8"))
+        self.assertIn("/issues/new?title=", result["open_to_post"])
+
+    def test_a_lost_answer_does_not_hide_or_repeat_the_issue(self):
+        self.choose("auto")
+        result, fake = self.file(fake=FakeGitHub(post_error=True))
+        self.assertEqual("filed", result["result"])
+        self.assertEqual(1, len(fake.posts))
+        result, fake = self.file(fake=FakeGitHub(post_error=True, arrives=False))
+        self.assertEqual("draft", result["result"])
+
+    # Version and skill text
+
+    def test_the_installed_commit_is_used_only_for_its_own_product(self):
+        root = self.project.parent / "0123456789abcdef"
+        (root / ".claude-plugin").mkdir(parents=True)
+        (root / ".claude-plugin" / "plugin.json").write_text(
+            '{"name": "agentic-backlog-kit"}', encoding="utf-8"
+        )
+        script = root / "skills" / "report-aegolius-bug" / "scripts" / "report_bug.py"
+        with mock.patch.object(report_bug, "__file__", str(script)):
+            self.assertEqual(
+                "commit 0123456789ab",
+                report_bug.installed_version("agentic-backlog-kit"),
+            )
+            self.assertIsNone(report_bug.installed_version("agentic-qa-kit"))
+
+    def test_the_example_in_the_skill_is_a_valid_report(self):
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        example = json.loads(text.split("```json\n")[1].split("```")[0])
+        example["product_version"] = "v1.0.0"
+        report_bug.validate(example, self.project)
+
+    def test_the_skill_names_no_agent_host(self):
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8").lower()
+        for host in ("claude", "codex", "antigravity"):
+            self.assertNotIn(host, text)
+
+    def test_every_result_is_explained_in_the_skill(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        results = set(report_bug.re.findall(r'"result": "(\w+)"', source)) - {"valid"}
+        for result in results:
+            self.assertIn(f"`{result}`", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
