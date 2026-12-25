@@ -263,6 +263,12 @@ def installed_version(product: str) -> str | None:
     """Name the installed copy this script belongs to, if it is that product's."""
 
     root = Path(__file__).resolve().parents[3]
+    # A plugin assembled from several products lists the release of each one.
+    try:
+        listed = json.loads((root / "components.json").read_text(encoding="utf-8"))
+        return {part["name"]: part["tag"] for part in listed["components"]}.get(product)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     try:
         manifest = json.loads(
             (root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
