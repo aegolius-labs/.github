@@ -9,10 +9,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+import unittest.mock as mock
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest import mock
 
 SKILL = Path(__file__).resolve().parents[1] / "shared" / "report-aegolius-bug"
 SCRIPT = SKILL / "scripts" / "report_bug.py"
