@@ -255,9 +255,19 @@ class ReportBugTests(unittest.TestCase):
     def test_the_same_report_is_not_filed_twice(self):
         self.choose("auto")
         _, fake = self.file()
+        report_bug.settings_path().unlink()
+        self.choose("auto")
         result, _ = self.file(sample(actual="Other words, same defect."), fake)
         self.assertEqual("duplicate", result["result"])
         self.assertEqual(1, len(fake.posts))
+
+    def test_a_repeat_is_caught_while_github_still_omits_the_first(self):
+        self.choose("auto")
+        first, _ = self.file()
+        result, fake = self.file(fake=FakeGitHub())
+        self.assertEqual("duplicate", result["result"])
+        self.assertEqual(first["issue"]["url"], result["issue"]["url"])
+        self.assertEqual([], fake.posts)
 
     def test_lookalikes_must_be_read_first(self):
         self.choose("auto")
@@ -323,7 +333,10 @@ class ReportBugTests(unittest.TestCase):
         result, fake = self.file(fake=FakeGitHub(post_error=True))
         self.assertEqual("filed", result["result"])
         self.assertEqual(1, len(fake.posts))
-        result, fake = self.file(fake=FakeGitHub(post_error=True, arrives=False))
+        result, fake = self.file(
+            sample(summary="Another defect entirely"),
+            fake=FakeGitHub(post_error=True, arrives=False),
+        )
         self.assertEqual("draft", result["result"])
 
     # Version and skill text

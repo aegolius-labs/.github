@@ -572,6 +572,10 @@ def file_report(
 
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = [entry for entry in settings["filed"] if _filed_at(entry) > since]
+    # GitHub's issue list can miss an issue that was created moments ago.
+    for entry in recent:
+        if entry.get("fingerprint") == fingerprint(report):
+            return {"result": "duplicate", "issue": {"url": entry["url"]}}
     if len(recent) >= DAILY_LIMIT and not confirmed:
         return save_draft(
             report,
@@ -619,6 +623,7 @@ def file_report(
         {
             "at": datetime.now(timezone.utc).strftime(TIMESTAMP),
             "url": issue["html_url"],
+            "fingerprint": fingerprint(report),
         }
     ]
     save_settings(settings)
