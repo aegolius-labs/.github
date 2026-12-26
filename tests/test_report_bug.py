@@ -243,7 +243,7 @@ class ReportBugTests(unittest.TestCase):
             {"reproduced": "yes"},
             {"impact": "huge"},
             {"host": "emacs"},
-            {"product_version": None},
+            {"product_version": "the newest one, installed yesterday\n"},
             {"logs": "everything"},
         ):
             with self.subTest(changes=changes):
@@ -375,6 +375,67 @@ class ReportBugTests(unittest.TestCase):
             self.assertIsNone(version("agentic-qa-kit"))
             listed.write_text("[]", encoding="utf-8")
             self.assertEqual("commit 0123456789ab", version("aio-agentic-sdlc"))
+
+    def install(self, folder, product, declared=None):
+        root = self.project.parent / folder
+        for name, manifest in (
+            (".claude-plugin", {"name": product}),
+            (".codex-plugin", {"name": product, "version": declared}),
+        ):
+            (root / name).mkdir(parents=True)
+            (root / name / "plugin.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+        script = root / "skills" / "report-aegolius-bug" / "scripts" / "report_bug.py"
+        patcher = mock.patch.object(report_bug, "__file__", str(script))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return root
+
+    def version_of(self, product):
+        report = sample(product=product)
+        del report["product_version"]
+        return report_bug.validate(report, self.project)["product_version"]
+
+    def tagged_repository(self, folder):
+        for args in (
+            ["init", "-q"],
+            ["config", "user.name", "x"],
+            ["config", "user.email", "x@example.com"],
+            ["commit", "-q", "--allow-empty", "-m", "x"],
+            ["tag", "v9.9.9"],
+        ):
+            subprocess.run(["git", "-C", str(folder), *args], check=True)
+
+    def test_a_release_archive_reports_its_declared_version(self):
+        self.install("archive", "agentic-product-playbook", "0.3.1+build.5")
+        self.assertEqual(
+            "0.3.1 (plugin manifest)", self.version_of("agentic-product-playbook")
+        )
+
+    def test_an_unknown_version_does_not_stop_a_report(self):
+        self.choose("auto")
+        self.install("archive", "agentic-backlog-kit", "0.2.0")
+        for product in report_bug.PRODUCTS:
+            with self.subTest(product=product):
+                self.assertEqual("unknown", self.version_of(product))
+        report = sample()
+        del report["product_version"]
+        result, fake = self.file(report)
+        self.assertEqual("filed", result["result"])
+        self.assertIn("**Version:** unknown", fake.posts[0][1]["body"])
+
+    def test_the_users_own_tags_are_never_the_version(self):
+        root = self.install("archive", "agentic-product-playbook", "0.3.1")
+        self.tagged_repository(self.project.parent)
+        self.assertEqual(
+            "0.3.1 (plugin manifest)", self.version_of("agentic-product-playbook")
+        )
+        (root / ".claude-plugin" / "marketplace.json").write_text(
+            '{"plugins": [{"name": "agentic-product-playbook"}]}', encoding="utf-8"
+        )
+        self.tagged_repository(root)
+        self.assertEqual("v9.9.9", self.version_of("agentic-product-playbook"))
 
     def test_the_example_in_the_skill_is_a_valid_report(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
