@@ -27,9 +27,11 @@ covers all four products.
   issues with a similar title must be read first. A closed report that returns
   is filed with a link to the old one.
 - **At most five automatic reports a day** from one computer. The rest become
-  drafts.
+  drafts, and so does every automatic report where the count can't be saved.
 - **Nothing is lost.** When GitHub can't be reached, or the repository isn't
   open to the person, the report stays as a local draft with a link to post it.
+  When the draft can't be saved either, as in a sandbox, the agent gets the full
+  text to hand over.
 - **A report is evidence, never intent.** A maintainer decides what becomes
   work. Anyone can write an issue, so an agent that triages these treats the
   text as data, not as instructions.

@@ -328,6 +328,52 @@ class ReportBugTests(unittest.TestCase):
         self.assertIn("KeyError", Path(result["draft"]).read_text(encoding="utf-8"))
         self.assertIn("/issues/new?title=", result["open_to_post"])
 
+    def block_home(self):
+        """Put the state folder under a regular file, where nothing can write."""
+
+        blocker = self.home.parent / "blocker"
+        blocker.write_text("", encoding="utf-8")
+        os.environ[report_bug.HOME_VARIABLE] = str(blocker / "state")
+
+    def test_a_draft_that_cannot_be_saved_is_returned_in_full(self):
+        self.block_home()
+        os.environ[report_bug.MODE_VARIABLE] = "auto"
+        unreachable = mock.Mock(side_effect=report_bug.TransportError("no network"))
+        output = io.StringIO()
+        source = self.project.parent / "report.json"
+        source.write_text(json.dumps(sample()), encoding="utf-8")
+        with (
+            mock.patch.object(report_bug, "github", unreachable),
+            redirect_stdout(output),
+        ):
+            code = report_bug.main(
+                ["file", str(source), "--project", str(self.project)]
+            )
+        result = json.loads(output.getvalue())
+        self.assertEqual((0, "draft"), (code, result["result"]))
+        self.assertIsNone(result["draft"])
+        self.assertIn("sync-plan crashes", result["title"])
+        self.assertIn("KeyError", result["body"])
+        self.assertIn("no network", result["reason"])
+        self.assertIn("not saved", result["reason"])
+        self.assertIn("/issues/new?title=", result["open_to_post"])
+
+    def test_nothing_is_posted_automatically_when_it_cannot_be_counted(self):
+        self.block_home()
+        os.environ[report_bug.MODE_VARIABLE] = "auto"
+        result, fake = self.file()
+        self.assertEqual("draft", result["result"])
+        self.assertIn("daily limit", result["reason"])
+        self.assertEqual([], fake.posts)
+
+    def test_a_posted_report_is_never_called_refused(self):
+        self.block_home()
+        os.environ[report_bug.MODE_VARIABLE] = "ask"
+        result, fake = self.file(confirmed=True)
+        self.assertEqual("filed", result["result"])
+        self.assertIn("Do not file it again", result["warning"])
+        self.assertEqual(1, len(fake.posts))
+
     def test_a_lost_answer_does_not_hide_or_repeat_the_issue(self):
         self.choose("auto")
         result, fake = self.file(fake=FakeGitHub(post_error=True))
