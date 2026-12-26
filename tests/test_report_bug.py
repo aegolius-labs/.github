@@ -494,6 +494,11 @@ class ReportBugTests(unittest.TestCase):
         for host in ("claude", "codex", "antigravity"):
             self.assertNotIn(host, text)
 
+    def test_the_skill_fits_the_line_limit_of_the_repositories_that_copy_it(self):
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        body = text.split("---", 2)[2]  # aio-agentic-sdlc lints prose at 400
+        self.assertLessEqual(max(map(len, body.splitlines())), 400)
+
     def test_every_result_is_explained_in_the_skill(self):
         source = SCRIPT.read_text(encoding="utf-8")
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
