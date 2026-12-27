@@ -36,6 +36,7 @@ def sample(**changes):
         "impact": "workaround",
         "reproduced": True,
         "security": False,
+        "private_names": [],
     }
     report.update(changes)
     return report
@@ -187,6 +188,62 @@ class ReportBugTests(unittest.TestCase):
                         self.file(sample(**{field: value}), fake)
                     self.assertEqual([], fake.posts)
                     self.assertNotIn(text, str(caught.exception))
+
+    def test_a_declared_name_is_refused_and_never_repeated(self):
+        self.choose("auto")
+        for text in ("Bluefin Ledger", "bluefin-ledger", "BLUEFIN_LEDGER"):
+            with self.subTest(text=text):
+                fake = FakeGitHub()
+                report = sample(
+                    actual=f"Broke in {text}.", private_names=["Bluefin Ledger"]
+                )
+                with self.assertRaises(report_bug.ReportError) as caught:
+                    self.file(report, fake)
+                message = str(caught.exception)
+                self.assertEqual([], fake.posts)
+                self.assertIn("run it again, even if the person asked", message)
+                self.assertNotIn("bluefin", message.casefold())
+
+    def test_names_must_be_declared_before_anything_is_posted(self):
+        self.choose("auto")
+        missing = sample()
+        del missing["private_names"]
+        for report in (
+            missing,
+            sample(private_names=None),
+            sample(private_names="Bluefin"),
+            sample(private_names=["Bluefin", 3]),
+            sample(private_names=[" - "]),
+        ):
+            with self.subTest(names=report.get("private_names", "missing")):
+                fake = FakeGitHub()
+                with self.assertRaises(report_bug.ReportError) as caught:
+                    self.file(report, fake)
+                self.assertIn("private_names must list", str(caught.exception))
+                self.assertEqual([], fake.posts)
+
+    def test_declared_names_are_neither_posted_nor_saved(self):
+        self.choose("auto")
+        report = sample(private_names=["Bluefin Ledger", "agentic-backlog-kit"])
+        result, fake = self.file(report)
+        self.assertEqual("filed", result["result"])
+        unreachable = mock.Mock(side_effect=report_bug.TransportError("no network"))
+        with mock.patch.object(report_bug, "github", unreachable):
+            draft = report_bug.file_report(
+                {**report, "summary": "Another defect entirely"},
+                self.project,
+                confirmed=False,
+                not_duplicate_of=set(),
+            )
+        self.assertEqual("draft", draft["result"])
+        saved = [
+            path.read_text(encoding="utf-8")
+            for path in self.home.rglob("*")
+            if path.is_file()
+        ]
+        self.assertEqual(2, len(saved))
+        everything = json.dumps([result, draft, fake.posts, saved])
+        self.assertNotIn("bluefin", everything.casefold())
 
     def test_ordinary_error_text_is_accepted(self):
         for text in (
