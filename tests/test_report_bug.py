@@ -7,6 +7,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock as mock
@@ -498,6 +499,23 @@ class ReportBugTests(unittest.TestCase):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         body = text.split("---", 2)[2]  # aio-agentic-sdlc lints prose at 400
         self.assertLessEqual(max(map(len, body.splitlines())), 400)
+
+    def test_a_piped_report_is_read_as_utf8_whatever_the_locale(self):
+        text = json.dumps(sample(did="Planned a caf\u00e9 sync."), ensure_ascii=False)
+        for prefix in (b"", b"\xef\xbb\xbf"):
+            with self.subTest(prefix=prefix):
+                result = subprocess.run(
+                    [
+                        *(sys.executable, "-B", str(SCRIPT), "check", "-"),
+                        *("--project", str(self.project)),
+                    ],
+                    input=prefix + text.encode("utf-8") + b"\r\n",
+                    env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                    capture_output=True,
+                )
+                output = json.loads(result.stdout)
+                self.assertEqual("valid", output["result"])
+                self.assertIn("caf\u00e9", output["body"])
 
     def test_every_result_is_explained_in_the_skill(self):
         source = SCRIPT.read_text(encoding="utf-8")
