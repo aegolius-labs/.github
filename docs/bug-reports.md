@@ -19,8 +19,11 @@ covers all four products.
   for the public products and appear under the person's GitHub account. The
   script refuses paths, outside links, email addresses, credentials, long
   hashes, IP addresses, and the names of the project, its folder, its owner,
-  the person and the computer. It can't recognize every private detail, so the
-  skill also tells the agent to use invented names.
+  the person and the computer. The agent must
+  also list the private names it knows from the conversation. The script refuses
+  a report that contains one, and never posts or saves the list. This depends on
+  the agent listing them, and the script can't recognize every private detail,
+  so the skill also tells the agent to use invented names.
 - **Vulnerabilities are never posted.** The person gets the link to the private
   form.
 - **No repeats.** An identical open report is linked, not filed again. Open
