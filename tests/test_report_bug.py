@@ -517,6 +517,25 @@ class ReportBugTests(unittest.TestCase):
             "0.3.1 (plugin manifest)", self.version_of("agentic-product-playbook")
         )
 
+    def test_the_install_folder_is_not_the_persons_project(self):
+        root = self.install("archive", "agentic-product-playbook", "0.3.1")
+        inside = root / "skills"
+        inside.mkdir()
+        for project in (root, inside, root / "missing"):
+            with (
+                self.subTest(project=project.name),
+                self.assertRaisesRegex(report_bug.ReportError, "--project must be"),
+            ):
+                report_bug.validate(sample(), project)
+        # A repository that holds a copy of the plugin is still the project.
+        report_bug.validate(sample(), root.parent)
+        # So is the product's own checkout, for the people who maintain it.
+        (root / ".claude-plugin" / "marketplace.json").write_text(
+            '{"plugins": [{"name": "agentic-product-playbook"}]}', encoding="utf-8"
+        )
+        self.tagged_repository(root)
+        report_bug.validate(sample(), root)
+
     def test_an_unknown_version_does_not_stop_a_report(self):
         self.choose("auto")
         self.install("archive", "agentic-backlog-kit", "0.2.0")
