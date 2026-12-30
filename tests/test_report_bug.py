@@ -548,6 +548,16 @@ class ReportBugTests(unittest.TestCase):
         self.assertEqual("filed", result["result"])
         self.assertIn("**Version:** unknown", fake.posts[0][1]["body"])
 
+    def test_the_version_a_repository_declares_between_releases_is_not_used(self):
+        for product, declared in (
+            ("agentic-backlog-kit", "0.2.0"),
+            ("agentic-product-playbook", "0.1.0"),
+            ("agentic-qa-kit", "0.1.0+codex.20260902182712"),
+        ):
+            with self.subTest(product=product):
+                self.install(f"copy-of-{product}", product, declared)
+                self.assertEqual("unknown", self.version_of(product))
+
     def test_the_users_own_tags_are_never_the_version(self):
         root = self.install("archive", "agentic-product-playbook", "0.3.1")
         self.tagged_repository(self.project.parent)
