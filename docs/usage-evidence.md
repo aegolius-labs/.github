@@ -1,8 +1,8 @@
 # Usage evidence contract
 
-Status: implemented in `agentic-backlog-kit` (R37, 2026-11-08). The other
-repositories have not implemented it; each adds it through its own ROADMAP
-item.
+Status: implemented in `agentic-backlog-kit` (R37, 2026-11-08) and
+`aio-agentic-sdlc` (0.72.0, 2026-12-30). The other repositories have not
+implemented it; each adds it through its own ROADMAP item.
 
 This contract lets a project opt in to recording how the Aegolius Labs kits
 are used there, and lets the project's owner share that record on purpose.
@@ -70,7 +70,8 @@ when it is absent.
 
 ### `events.jsonl`
 
-One JSON object per line, written by the engine after each command:
+One JSON object per line, written by the engine after each command. A call to a
+tool of the engine's MCP server counts as a command:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
